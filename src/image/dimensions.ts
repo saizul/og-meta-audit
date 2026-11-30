@@ -5,8 +5,12 @@ import type { ImageFormat } from '../types.js';
 
 export interface ImageDimensions {
   format: ImageFormat;
+  /** Displayed width: for a JPEG rotated by its EXIF orientation, the stored height. */
   width?: number;
+  /** Displayed height: for a JPEG rotated by its EXIF orientation, the stored width. */
   height?: number;
+  /** JPEG EXIF orientation (2 to 8) when the file sets one other than 1 (normal). */
+  orientation?: number;
 }
 
 function u16be(b: Uint8Array, o: number): number {
@@ -63,8 +67,39 @@ function webp(b: Uint8Array): ImageDimensions | undefined {
   return { format: 'webp' };
 }
 
+/**
+ * Reads the Orientation tag (0x0112) from IFD0 of an EXIF APP1 payload that
+ * starts at `start` and ends before `end`. Returns undefined when there is no
+ * valid tag or the bytes are cut off.
+ */
+function exifOrientation(b: Uint8Array, start: number, end: number): number | undefined {
+  end = Math.min(end, b.length);
+  if (end - start < 14 || ascii(b, start, 6) !== 'Exif\0\0') return undefined;
+  const tiff = start + 6;
+  const order = ascii(b, tiff, 2);
+  if (order !== 'II' && order !== 'MM') return undefined;
+  const le = order === 'II';
+  const u16 = (o: number) => (le ? u16le(b, o) : u16be(b, o));
+  const u32 = (o: number) => (le ? (u16le(b, o) | (u16le(b, o + 2) << 16)) >>> 0 : u32be(b, o));
+  if (u16(tiff + 2) !== 42) return undefined;
+  const ifd = tiff + u32(tiff + 4);
+  if (ifd < tiff + 8 || ifd + 2 > end) return undefined;
+  const count = u16(ifd);
+  for (let i = 0; i < count; i++) {
+    const entry = ifd + 2 + i * 12;
+    if (entry + 12 > end) return undefined;
+    if (u16(entry) !== 0x0112) continue;
+    // Type 3 (SHORT), count 1: the value sits in the first two bytes of the value field.
+    if (u16(entry + 2) !== 3) return undefined;
+    const value = u16(entry + 8);
+    return value >= 1 && value <= 8 ? value : undefined;
+  }
+  return undefined;
+}
+
 function jpeg(b: Uint8Array): ImageDimensions | undefined {
   if (b.length < 3 || b[0] !== 0xff || b[1] !== 0xd8) return undefined;
+  let orientation: number | undefined;
   let o = 2;
   while (o < b.length) {
     // Skip to the next marker, allowing fill bytes.
@@ -85,8 +120,18 @@ function jpeg(b: Uint8Array): ImageDimensions | undefined {
     const isSof = marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc;
     if (isSof) {
       if (o + 7 > b.length) break;
-      return { format: 'jpeg', height: u16be(b, o + 3), width: u16be(b, o + 5) };
+      const stored = { height: u16be(b, o + 3), width: u16be(b, o + 5) };
+      // Orientations 5 to 8 rotate the image by 90 degrees, so it is displayed with width and height swapped.
+      const rotated = orientation !== undefined && orientation >= 5;
+      const out: ImageDimensions = {
+        format: 'jpeg',
+        width: rotated ? stored.height : stored.width,
+        height: rotated ? stored.width : stored.height,
+      };
+      if (orientation !== undefined && orientation !== 1) out.orientation = orientation;
+      return out;
     }
+    if (marker === 0xe1 && orientation === undefined) orientation = exifOrientation(b, o + 2, o + len);
     o += len;
   }
   return { format: 'jpeg' };
@@ -175,7 +220,8 @@ const PARSERS = [png, jpeg, gif, webp, bmp, ico, avif, svg];
 /**
  * Detects the image format and pixel size from the start of a file. A few
  * hundred bytes are enough for PNG, GIF, WebP and BMP; JPEG may need more when
- * large EXIF or ICC blocks come before the frame header. Returns undefined
+ * large EXIF or ICC blocks come before the frame header. JPEG sizes follow
+ * the EXIF orientation, as browsers and social previews display them. Returns undefined
  * when the bytes are not a known image format.
  */
 export function imageDimensions(bytes: Uint8Array): ImageDimensions | undefined {

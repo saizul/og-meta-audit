@@ -353,7 +353,7 @@ has a `ProfilePage` or `AboutPage` node, or the page URL is the Person's `url`.
 | `extractMeta(html, url)` | `PageMeta`: titles, descriptions, canonicals, robots, `og`, `twitter`, `article`, hreflang, icons, JSON-LD blocks, entities. |
 | `ogImageUrl(meta, url)`, `twitterImageUrl(meta, url)` | The resolved image URLs of a page. |
 | `parseJsonLdBlocks(sources)`, `extractEntities(blocks, url)` | JSON-LD parsing with `@graph` and `@id` merging. |
-| `imageDimensions(bytes)` | `{ format, width?, height? }` from the first bytes of PNG, JPEG, GIF, WebP, AVIF, BMP, ICO or SVG. |
+| `imageDimensions(bytes)` | `{ format, width?, height?, orientation? }` from the first bytes of PNG, JPEG, GIF, WebP, AVIF, BMP, ICO or SVG; JPEG sizes follow the EXIF orientation. |
 | `probeImage(url, options)`, `ImageCache` | Download and measure one image; cached per URL. |
 | `sameImage(a, b, images)`, `clusterImages(urls, images)` | The comparison described above. |
 | `loadSitemap(url, options)`, `parseSitemap(xml)` | Sitemaps and sitemap indexes, gzip included. |
@@ -416,9 +416,10 @@ Node 20 and 22.
 - **Lengths are counted in characters**, not in pixels. Search engines cut
   titles by width, so the defaults (30 to 60 for titles, 70 to 160 for
   descriptions) are a rule of thumb. Adjust them with rule options.
-- **Image dimensions** come from file headers. JPEG EXIF orientation is not
-  applied, so a rotated photo reports its stored width and height. SVG sizes
-  are only known when `width`/`height` or `viewBox` are set.
+- **Image dimensions** come from file headers. For JPEG the EXIF orientation
+  in IFD0 is applied, so a photo stored in landscape but marked as rotated by
+  90 degrees reports its displayed (portrait) size; orientation in XMP only is
+  not read. SVG sizes are only known when `width`/`height` or `viewBox` are set.
 - **Identical-image detection** needs the full file. Images larger than
   `maxImageBytes`, and `--image-method head`, are compared by URL only.
 - **Platform rules change.** The size and format checks follow the published

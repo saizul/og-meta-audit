@@ -15,6 +15,13 @@ All notable changes to this project are documented here. The format follows
 - `PageMeta.article` holds every `article:*` property; `parseIsoDateTime()` is exported.
 - A code of conduct, issue forms and a pull request template.
 
+### Fixed
+
+- JPEG dimensions now follow the EXIF orientation. A photo stored as 4032 x 3024 with orientation 6 (rotated 90
+  degrees, as phones save portrait shots) is displayed as 3024 x 4032 by browsers and social previews, and is now
+  reported that way, so the aspect ratio and minimum size rules check the image people see. `ImageDimensions`
+  gains an optional `orientation` (2 to 8) when the file sets one.
+
 ## [0.1.0] - 2026-11-16
 
 ### Added

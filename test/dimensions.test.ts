@@ -4,9 +4,11 @@ import { formatMimeType, imageDimensions } from '../src/index.js';
 import {
   avifBytes,
   bmpBytes,
+  exifPayload,
   gifBytes,
   icoBytes,
   jpegBytes,
+  jpegExifBytes,
   pngBytes,
   webpExtendedBytes,
   webpLosslessBytes,
@@ -36,6 +38,71 @@ describe('imageDimensions', () => {
 
   it('reports a JPEG without size when the frame header is cut off', () => {
     assert.deepEqual(imageDimensions(jpegBytes(10, 10).subarray(0, 40)), { format: 'jpeg' });
+  });
+
+  it('swaps width and height for JPEGs rotated by their EXIF orientation', () => {
+    for (const orientation of [5, 6, 7, 8]) {
+      for (const littleEndian of [false, true]) {
+        const exif = exifPayload([[0x0112, 3, orientation]], littleEndian);
+        assert.deepEqual(imageDimensions(jpegExifBytes(4032, 3024, exif)), {
+          format: 'jpeg',
+          width: 3024,
+          height: 4032,
+          orientation,
+        });
+      }
+    }
+  });
+
+  it('keeps the stored size for JPEG orientations without a quarter turn', () => {
+    assert.deepEqual(imageDimensions(jpegExifBytes(1200, 630, exifPayload([[0x0112, 3, 1]]))), {
+      format: 'jpeg',
+      width: 1200,
+      height: 630,
+    });
+    for (const orientation of [2, 3, 4]) {
+      assert.deepEqual(
+        imageDimensions(jpegExifBytes(1200, 630, exifPayload([[0x0112, 3, orientation]], true))),
+        {
+          format: 'jpeg',
+          width: 1200,
+          height: 630,
+          orientation,
+        },
+      );
+    }
+  });
+
+  it('finds the orientation after other IFD0 entries', () => {
+    const exif = exifPayload([
+      [0x0100, 3, 1600], // ImageWidth
+      [0x0101, 3, 900], // ImageLength
+      [0x0112, 3, 6],
+    ]);
+    assert.deepEqual(imageDimensions(jpegExifBytes(1600, 900, exif)), {
+      format: 'jpeg',
+      width: 900,
+      height: 1600,
+      orientation: 6,
+    });
+  });
+
+  it('ignores invalid or truncated EXIF data', () => {
+    const cases = [
+      exifPayload([[0x0112, 3, 9]]), // out of range
+      exifPayload([[0x0112, 4, 6]]), // not a SHORT
+      exifPayload([]), // no orientation tag
+      new TextEncoder().encode('Exif\0\0XX\0\x2a\0\0\0\x08\0\0'), // unknown byte order
+      exifPayload([[0x0112, 3, 6]]).subarray(0, 18), // IFD cut off inside the segment
+      new TextEncoder().encode('http://ns.adobe.com/xap/1.0/\0<x:xmpmeta/>'), // XMP, not EXIF
+    ];
+    for (const exif of cases) {
+      assert.deepEqual(imageDimensions(jpegExifBytes(1200, 630, exif)), {
+        format: 'jpeg',
+        width: 1200,
+        height: 630,
+      });
+    }
   });
 
   it('reads all three WebP variants', () => {

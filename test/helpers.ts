@@ -130,6 +130,39 @@ export function jpegBytes(width: number, height: number, sof = 0xc0, exifSize = 
   );
 }
 
+/** An EXIF APP1 payload whose IFD0 holds `entries` as [tag, type, value] (SHORT values). */
+export function exifPayload(entries: [number, number, number][], littleEndian = false): Uint8Array {
+  const u16 = (n: number) => (littleEndian ? [n & 0xff, n >> 8] : [n >> 8, n & 0xff]);
+  const u32 = (n: number) =>
+    littleEndian ? [...u16(n & 0xffff), ...u16(n >>> 16)] : [...u16(n >>> 16), ...u16(n & 0xffff)];
+  return bytes(
+    'Exif\0\0',
+    littleEndian ? 'II' : 'MM',
+    u16(42),
+    u32(8),
+    u16(entries.length),
+    ...entries.map(([tag, type, value]) => [...u16(tag), ...u16(type), ...u32(1), ...u16(value), 0, 0]),
+    u32(0),
+  );
+}
+
+/** A JPEG with an EXIF APP1 segment before the frame header. */
+export function jpegExifBytes(width: number, height: number, exif: Uint8Array, sof = 0xc0): Uint8Array {
+  return bytes(
+    [0xff, 0xd8],
+    [0xff, 0xe1],
+    be16(exif.length + 2),
+    exif,
+    [0xff, sof],
+    be16(17),
+    [8],
+    be16(height),
+    be16(width),
+    [3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1],
+    [0xff, 0xd9],
+  );
+}
+
 export function webpLossyBytes(width: number, height: number): Uint8Array {
   return bytes(
     'RIFF',
